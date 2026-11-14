@@ -77,8 +77,8 @@ export function urlBase64ToUint8Array(base64String: string) {
   return output;
 }
 
-export const DUOMA_BUILD = "13 Nov drag";
-const SW_FILE = "/sw.js?v=20261113-drag";
+export const DUOMA_BUILD = "15 Nov sync";
+const SW_FILE = "/sw.js?v=20261115-sync";
 let swReloadArmed = false;
 let swListenersBound = false;
 
@@ -102,20 +102,24 @@ export async function reloadLatestBuild() {
     // Still reload.
   }
   const url = new URL(window.location.href);
-  url.searchParams.set("v", "20261113-other");
+  url.searchParams.set("v", "20261115-sync");
   window.location.replace(url.toString());
 }
 
 export async function registerDuomaWorker() {
   if (!isWebPushRuntime() || !("serviceWorker" in navigator)) return null;
   ensurePwaHead();
+  const hadController = Boolean(navigator.serviceWorker.controller);
   const registration = await navigator.serviceWorker.register(SW_FILE, {
     scope: "/",
   });
   void registration.update();
   if (!swListenersBound) {
     swListenersBound = true;
-    navigator.serviceWorker.addEventListener("controllerchange", reloadForNewWorker);
+    // First install has no controller yet. Reloading then blacks out iOS Home Screen apps.
+    if (hadController) {
+      navigator.serviceWorker.addEventListener("controllerchange", reloadForNewWorker);
+    }
     navigator.serviceWorker.addEventListener("message", (event) => {
       if (event.data?.type === "duoma-reload") reloadForNewWorker();
     });

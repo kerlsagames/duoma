@@ -1,4 +1,4 @@
-const SW_VERSION = "duoma-20261113-drag";
+const SW_VERSION = "duoma-20261115-sync";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -10,21 +10,6 @@ self.addEventListener("activate", (event) => {
       const keys = await caches.keys();
       await Promise.all(keys.map((key) => caches.delete(key)));
       await self.clients.claim();
-      const windows = await self.clients.matchAll({
-        type: "window",
-        includeUncontrolled: true,
-      });
-      await Promise.all(
-        windows.map((client) => {
-          try {
-            client.postMessage({ type: "duoma-reload", version: SW_VERSION });
-          } catch {
-            // Ignore.
-          }
-          if ("navigate" in client) return client.navigate(client.url);
-          return undefined;
-        })
-      );
     })()
   );
 });

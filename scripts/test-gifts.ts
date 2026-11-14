@@ -2,8 +2,10 @@ import {
   addGiftItem,
   addGiftPerson,
   canRemoveGiftPerson,
+  collapseGiftItems,
   collapseGiftPeople,
   ensureCouplePeople,
+  preferGiftItem,
   ensureOtherPerson,
   giftPersonLabel,
   removeGiftPerson,
@@ -193,6 +195,36 @@ const shuffled = reorderGiftItems(
 );
 assert("reorder puts third first", shuffled.find((row) => row.id === "c")?.sortOrder === 1);
 assert("reorder puts first second", shuffled.find((row) => row.id === "a")?.sortOrder === 2);
+
+const deleted = item({
+  id: "xylo",
+  personId: "della",
+  title: "xylophone",
+  deletedAt: "2026-11-15T00:00:00.000Z",
+  updatedAt: "2026-11-15T00:00:00.000Z",
+});
+const editedLive = item({
+  id: "xylo",
+  personId: "della",
+  title: "xylophone",
+  sortOrder: 9,
+  updatedAt: "2026-11-15T01:00:00.000Z",
+});
+const kept = preferGiftItem(deleted, editedLive);
+assert("deleted gift stays gone after a later edit on the other phone", Boolean(kept.deletedAt));
+
+const fresh = item({
+  id: "xylo-2",
+  personId: "della",
+  title: "xylophone",
+  createdAt: "2026-11-15T02:00:00.000Z",
+});
+const collapsed = collapseGiftItems([deleted, fresh]);
+assert(
+  "a new xylophone is not eaten by the deleted copy",
+  collapsed.some((row) => row.id === "xylo-2" && !row.deletedAt) &&
+    collapsed.some((row) => row.id === "xylo" && row.deletedAt)
+);
 
 if (failed) {
   console.error(`${failed} failed`);

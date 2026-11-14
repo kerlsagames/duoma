@@ -167,7 +167,15 @@ function coupleRowKey(table: string, row: Record<string, unknown>): string {
 }
 
 function stampOf(row: Record<string, unknown>): string {
-  const keys = ["updatedAt", "completedAt", "answeredAt", "openedAt", "doneAt", "createdAt"];
+  const keys = [
+    "updatedAt",
+    "completedAt",
+    "answeredAt",
+    "openedAt",
+    "doneAt",
+    "deletedAt",
+    "createdAt",
+  ];
   for (const key of keys) {
     const value = row[key];
     if (typeof value === "string" && value) return value;
@@ -220,9 +228,14 @@ export function preferListEntry(local: ListEntry, remote: ListEntry): ListEntry 
   const localAt = listStamp(local);
   const remoteAt = listStamp(remote);
   if (localDone !== remoteDone) {
-    if (!remoteDone && remoteAt > localAt) return remote;
-    if (!localDone && localAt > remoteAt) return local;
-    return localDone ? local : remote;
+    const done = localDone ? local : remote;
+    const open = localDone ? remote : local;
+    if (local.id === remote.id) {
+      const doneAt = done.completedAt || done.updatedAt || "";
+      const openAt = open.updatedAt || "";
+      if (openAt > doneAt) return open;
+    }
+    return done;
   }
   return remoteAt >= localAt ? remote : local;
 }

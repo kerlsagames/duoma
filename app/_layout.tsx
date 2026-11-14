@@ -19,7 +19,7 @@ import Head from "expo-router/head";
 import { Stack, usePathname, useRouter } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Image, Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -56,14 +56,22 @@ export default function RootLayout() {
     SpaceMono: require("../assets/fonts/SpaceMono-Regular.ttf"),
     GreatVibes: require("../assets/fonts/GreatVibes-Regular.ttf"),
   });
+  const [fontsGaveUp, setFontsGaveUp] = useState(false);
 
   useEffect(() => {
-    if (error) throw error;
+    const timer = setTimeout(() => setFontsGaveUp(true), 1800);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (error) setFontsGaveUp(true);
   }, [error]);
 
+  const fontsReady = loaded || fontsGaveUp;
+
   useEffect(() => {
-    if (loaded) SplashScreen.hideAsync();
-  }, [loaded]);
+    if (fontsReady) SplashScreen.hideAsync();
+  }, [fontsReady]);
 
   useEffect(() => {
     try {
@@ -81,7 +89,7 @@ export default function RootLayout() {
     }
   }, []);
 
-  if (!loaded) return <LoadingMark />;
+  if (!fontsReady) return <LoadingMark />;
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: "#050507", overflow: "hidden" }}>

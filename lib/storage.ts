@@ -293,6 +293,7 @@ function hydrateErrandItem(
     updatedAt: row.updatedAt || doneAt || row.createdAt,
     doneAt,
     doneBy: row.doneBy ?? null,
+    deletedAt: row.deletedAt ?? null,
   };
 }
 

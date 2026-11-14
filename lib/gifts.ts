@@ -1052,9 +1052,8 @@ export function preferGiftItem(local: GiftItem, remote: GiftItem): GiftItem {
   const localAt = giftStamp(local);
   const remoteAt = giftStamp(remote);
   if (localDel !== remoteDel) {
-    if (localDel && localAt >= remoteAt) return local;
-    if (remoteDel && remoteAt >= localAt) return remote;
-    return localDel ? remote : local;
+    // Same id: a delete stays gone even if the other phone later edits price/order.
+    return localDel ? local : remote;
   }
   if (localDel && remoteDel) return remoteAt >= localAt ? remote : local;
   const localProgress = giftProgress(local);
@@ -1195,7 +1194,9 @@ export function collapseGiftPeople(
 export function collapseGiftItems(items: GiftItem[]): GiftItem[] {
   const map = new Map<string, GiftItem>();
   for (const row of items) {
-    const key = `${row.personId}:${row.lane}:${giftTitleKey(row.title)}:${giftTitleKey(row.forName)}`;
+    const key = row.deletedAt
+      ? `gone:${row.id}`
+      : `${row.personId}:${row.lane}:${giftTitleKey(row.title)}:${giftTitleKey(row.forName)}`;
     const prev = map.get(key);
     map.set(key, prev ? preferGiftItem(prev, row) : row);
   }

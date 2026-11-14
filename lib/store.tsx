@@ -6116,6 +6116,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           row.coupleId === couple.id &&
           row.kind === input.kind &&
           !row.doneAt &&
+          !row.deletedAt &&
           errandLabelKey(row.title) === key
       );
       if (existing) return existing;
@@ -6131,6 +6132,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updatedAt: stamp,
         doneAt: null,
         doneBy: null,
+        deletedAt: null,
       };
       db = { ...db, errandItems: [...db.errandItems, row] };
       await persist();
@@ -6142,7 +6144,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toggleErrandDone = useCallback(
     async (id: string) => {
       if (!user) throw new Error("Sign in first.");
-      const target = db.errandItems.find((row) => row.id === id);
+      const target = db.errandItems.find((row) => row.id === id && !row.deletedAt);
       if (!target) return;
       const stamp = nowIso();
       const key = errandLabelKey(target.title);
@@ -6150,6 +6152,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       db = {
         ...db,
         errandItems: db.errandItems.map((row) => {
+          if (row.deletedAt) return row;
           const sameLine =
             row.id === id ||
             (row.coupleId === target.coupleId &&
@@ -6169,9 +6172,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const removeErrandItem = useCallback(async (id: string) => {
+    const stamp = nowIso();
     db = {
       ...db,
-      errandItems: db.errandItems.filter((row) => row.id !== id),
+      errandItems: db.errandItems.map((row) =>
+        row.id === id && !row.deletedAt
+          ? { ...row, deletedAt: stamp, updatedAt: stamp }
+          : row
+      ),
     };
     await persist();
   }, []);
@@ -6179,13 +6187,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const clearDoneErrands = useCallback(
     async (kind: ErrandKind | "all" = "all") => {
       if (!couple) return;
+      const stamp = nowIso();
       db = {
         ...db,
-        errandItems: db.errandItems.filter((row) => {
-          if (row.coupleId !== couple.id) return true;
-          if (!row.doneAt) return true;
-          if (kind === "all") return false;
-          return row.kind !== kind;
+        errandItems: db.errandItems.map((row) => {
+          if (row.coupleId !== couple.id || row.deletedAt) return row;
+          if (!row.doneAt) return row;
+          if (kind !== "all" && row.kind !== kind) return row;
+          return { ...row, deletedAt: stamp, updatedAt: stamp };
         }),
       };
       await persist();

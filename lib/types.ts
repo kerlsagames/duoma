@@ -678,6 +678,8 @@ export type ErrandItem = {
   /** ISO timestamp when checked off; null = still open. */
   doneAt: string | null;
   doneBy: string | null;
+  /** Soft-delete so a tick/remove is not resurrected by the other phone. */
+  deletedAt: string | null;
 };
 
 export type CalendarRepeat = "none" | "weekly" | "fortnightly" | "monthly" | "yearly";
