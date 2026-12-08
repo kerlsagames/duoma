@@ -11,6 +11,7 @@ import {
   daysInMonth,
   ageLabel,
   formatBirthdayDate,
+  liveBirthdays,
   nextBirthdayKey,
   normalizeBirthYear,
   removeBirthday,
@@ -58,7 +59,7 @@ export default function BirthdaysScreen() {
   const [removeId, setRemoveId] = useState<string | null>(null);
 
   const list = useMemo(() => {
-    const rows = data.birthdays.filter((row) => row.circle === circle);
+    const rows = liveBirthdays(data.birthdays).filter((row) => row.circle === circle);
     if (!look.prefs.soonOnly) return rows;
     return rows.filter((row) => upcomingInDays(row.month, row.day) <= 60);
   }, [circle, data.birthdays, look.prefs.soonOnly]);

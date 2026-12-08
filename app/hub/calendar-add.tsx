@@ -1,10 +1,10 @@
 import { defaultHappenedAt } from "@/lib/calendar-activity";
 import { HUB_TONES } from "@/lib/app-themes";
 import {
+  collapseBirthdays,
   createBirthday,
   formatBirthdayDate,
   normalizeBirthYear,
-  sortBirthdaysList,
   turningAge,
   type BirthdayCircle,
 } from "@/lib/birthdays";
@@ -133,7 +133,7 @@ export default function CalendarAddScreen() {
     try {
       await patch((state) => ({
         ...state,
-        birthdays: sortBirthdaysList([...state.birthdays, row]),
+        birthdays: collapseBirthdays([...state.birthdays, row]),
       }));
       persistLeads(row.id, reminderLeads);
       router.replace(

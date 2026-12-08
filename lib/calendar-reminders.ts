@@ -241,7 +241,7 @@ export function buildCalendarReminders(input: {
   const now = input.now ?? new Date();
   const items: CalendarReminder[] = [];
 
-  for (const row of input.birthdays) {
+  for (const row of input.birthdays.filter((item) => !item.deletedAt)) {
     const dateKey = nextBirthdayKey(row.month, row.day, now);
     const title = `${row.name}'s birthday`;
     pushReminder(items, {

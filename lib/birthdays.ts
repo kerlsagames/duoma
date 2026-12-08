@@ -16,6 +16,8 @@ export type Birthday = {
   day: number;
   year: number | null;
   createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 };
 
 export const CORE_BIRTHDAY_CIRCLES: { id: BirthdayCircle; label: string }[] = [
@@ -181,6 +183,7 @@ export function visibleBirthdayCircles(
     out.push({ id: group.id, label: group.label });
   }
   for (const row of birthdays) {
+    if (row.deletedAt) continue;
     if (seen.has(row.circle)) continue;
     seen.add(row.circle);
     out.push({ id: row.circle, label: circleLabel(row.circle, groups) });
@@ -250,6 +253,13 @@ export function hydrateBirthday(raw: unknown): Birthday | null {
   const day = typeof row.day === "number" ? row.day : 1;
   const circleRaw = typeof row.circle === "string" ? row.circle.trim() : "";
   const circle = circleRaw ? slugBirthdayCircle(circleRaw) : "family";
+  const createdAt = typeof row.createdAt === "string" && row.createdAt ? row.createdAt : nowIso();
+  const deletedAt =
+    typeof row.deletedAt === "string" && row.deletedAt ? row.deletedAt : null;
+  const updatedAt =
+    typeof row.updatedAt === "string" && row.updatedAt
+      ? row.updatedAt
+      : deletedAt || createdAt;
   return {
     id: typeof row.id === "string" ? row.id : createId(),
     name: row.name.trim(),
@@ -257,16 +267,17 @@ export function hydrateBirthday(raw: unknown): Birthday | null {
     month: Math.max(0, Math.min(11, month)),
     day: clampBirthdayDay(Math.max(0, Math.min(11, month)), day),
     year: normalizeBirthYear(typeof row.year === "number" ? row.year : null),
-    createdAt: typeof row.createdAt === "string" ? row.createdAt : nowIso(),
+    createdAt,
+    updatedAt,
+    deletedAt,
   };
 }
 
 export function hydrateBirthdays(raw: unknown): Birthday[] {
   if (!Array.isArray(raw)) return emptyBirthdays();
-  return raw
-    .map(hydrateBirthday)
-    .filter((row): row is Birthday => Boolean(row))
-    .sort(sortBirthdays);
+  return collapseBirthdays(
+    raw.map(hydrateBirthday).filter((row): row is Birthday => Boolean(row))
+  );
 }
 
 export function sortBirthdays(a: Birthday, b: Birthday): number {
@@ -286,6 +297,7 @@ export function createBirthday(input: {
   const name = input.name.trim();
   if (!name) return null;
   const month = Math.max(0, Math.min(11, input.month));
+  const stamp = nowIso();
   return {
     id: createId(),
     name,
@@ -293,7 +305,9 @@ export function createBirthday(input: {
     month,
     day: clampBirthdayDay(month, input.day),
     year: normalizeBirthYear(input.year),
-    createdAt: nowIso(),
+    createdAt: stamp,
+    updatedAt: stamp,
+    deletedAt: null,
   };
 }
 
@@ -309,11 +323,104 @@ export function addBirthday(
 ): Birthday[] {
   const next = createBirthday(input);
   if (!next) return list;
-  return sortBirthdaysList([...list, next]);
+  return collapseBirthdays([...list, next]);
+}
+
+export function birthdayDupKey(row: Pick<Birthday, "name" | "circle" | "month" | "day">): string {
+  return `${row.circle}:${row.name.trim().toLowerCase()}:${row.month}:${row.day}`;
+}
+
+export function birthdayStamp(row: Birthday): string {
+  return row.updatedAt || row.deletedAt || row.createdAt || "";
+}
+
+/** Same person, two phones: a delete stays gone unless they add Jeroen again later. */
+export function preferBirthday(local: Birthday, remote: Birthday): Birthday {
+  const localGone = Boolean(local.deletedAt);
+  const remoteGone = Boolean(remote.deletedAt);
+  const localAt = birthdayStamp(local);
+  const remoteAt = birthdayStamp(remote);
+  if (local.id === remote.id) {
+    if (localGone !== remoteGone) return localGone ? local : remote;
+    if (localGone && remoteGone) return remoteAt >= localAt ? remote : local;
+    return pickLiveBirthday(local, remote);
+  }
+  if (localGone !== remoteGone) {
+    const gone = localGone ? local : remote;
+    const live = localGone ? remote : local;
+    const goneAt = gone.deletedAt || gone.updatedAt || "";
+    const liveAt = live.updatedAt || live.createdAt;
+    if (liveAt > goneAt) return live;
+    return gone;
+  }
+  if (localGone && remoteGone) return remoteAt >= localAt ? remote : local;
+  return pickLiveBirthday(local, remote);
+}
+
+function pickLiveBirthday(a: Birthday, b: Birthday): Birthday {
+  if (a.year != null && b.year == null) return a;
+  if (b.year != null && a.year == null) return b;
+  return birthdayStamp(b) >= birthdayStamp(a) ? b : a;
+}
+
+export function collapseBirthdays(rows: Birthday[]): Birthday[] {
+  const byId = new Map<string, Birthday>();
+  for (const row of rows) {
+    const prev = byId.get(row.id);
+    byId.set(row.id, prev ? preferBirthday(prev, row) : row);
+  }
+  const tombstones = new Map<string, Birthday>();
+  const live = new Map<string, Birthday>();
+  for (const row of byId.values()) {
+    const key = birthdayDupKey(row);
+    if (row.deletedAt) {
+      const prev = tombstones.get(key);
+      tombstones.set(key, prev ? preferBirthday(prev, row) : row);
+      continue;
+    }
+    const prev = live.get(key);
+    live.set(key, prev ? preferBirthday(prev, row) : row);
+  }
+  const out: Birthday[] = [];
+  const folded = new Set<string>();
+  for (const [key, gone] of tombstones) {
+    const alive = live.get(key);
+    out.push(alive ? preferBirthday(gone, alive) : gone);
+    folded.add(key);
+  }
+  for (const [key, alive] of live) {
+    if (folded.has(key)) continue;
+    out.push(alive);
+  }
+  return sortBirthdaysList(out);
+}
+
+export function mergeBirthdays(local: Birthday[], remote: Birthday[]): Birthday[] {
+  const map = new Map<string, Birthday>();
+  for (const row of local) map.set(row.id, row);
+  for (const row of remote) {
+    const prev = map.get(row.id);
+    map.set(row.id, prev ? preferBirthday(prev, row) : row);
+  }
+  return collapseBirthdays([...map.values()]);
+}
+
+export function liveBirthdays(list: Birthday[]): Birthday[] {
+  return list.filter((row) => !row.deletedAt);
 }
 
 export function removeBirthday(list: Birthday[], id: string): Birthday[] {
-  return list.filter((row) => row.id !== id);
+  const target = list.find((row) => row.id === id && !row.deletedAt);
+  if (!target) return list;
+  const stamp = nowIso();
+  const key = birthdayDupKey(target);
+  return collapseBirthdays(
+    list.map((row) => {
+      if (row.deletedAt) return row;
+      if (row.id !== id && birthdayDupKey(row) !== key) return row;
+      return { ...row, deletedAt: stamp, updatedAt: stamp };
+    })
+  );
 }
 
 export function sortBirthdaysList(list: Birthday[]): Birthday[] {
@@ -321,5 +428,7 @@ export function sortBirthdaysList(list: Birthday[]): Birthday[] {
 }
 
 export function birthdayById(list: Birthday[], id: string): Birthday | null {
-  return list.find((row) => row.id === id) ?? null;
+  const row = list.find((item) => item.id === id);
+  if (!row || row.deletedAt) return null;
+  return row;
 }

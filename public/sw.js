@@ -1,4 +1,4 @@
-const SW_VERSION = "duoma-20261208-lists";
+const SW_VERSION = "duoma-20261208-bdays";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

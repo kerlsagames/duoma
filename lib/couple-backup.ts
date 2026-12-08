@@ -10,6 +10,7 @@ import { mergeWorldChoices } from "@/lib/worlds";
 import { hydrateMiniState, type MiniState, type WhoLast } from "@/lib/mini-content";
 import { mergeErrandItems } from "@/lib/errands";
 import { collapseGiftItems, collapseGiftPeople, mergeGiftItems, mergeGiftPeople } from "@/lib/gifts";
+import { mergeBirthdays } from "@/lib/birthdays";
 import { collapseDuplicateStarterLists } from "@/lib/lists";
 import { hydrateDb } from "@/lib/storage";
 import type { AppDB, CoupleList, ErrandItem, GameSession, ListEntry } from "@/lib/types";
@@ -491,7 +492,7 @@ export function mergeMiniStates(local: MiniState, remote: MiniState): MiniState 
     ...Object.keys(remote).filter((key) => Array.isArray(remoteRecord[key])),
   ]);
   const keepOnPhone = new Set(["sexyVault", "audioNotes", "photos"]);
-  const typedArrays = new Set(["giftItems", "giftPeople"]);
+  const typedArrays = new Set(["giftItems", "giftPeople", "birthdays"]);
   for (const key of arrayKeys) {
     if (keepOnPhone.has(key) || typedArrays.has(key)) continue;
     const localRows = (localRecord[key] as unknown[]) ?? [];
@@ -524,6 +525,7 @@ export function mergeMiniStates(local: MiniState, remote: MiniState): MiniState 
   const collapsed = collapseGiftPeople(giftPeople, giftItems);
   kept.giftPeople = collapsed.people;
   kept.giftItems = collapseGiftItems(collapsed.items);
+  kept.birthdays = mergeBirthdays(local.birthdays ?? [], remote.birthdays ?? []);
   kept.sexyVault = local.sexyVault;
   kept.sexyVaultPin = local.sexyVaultPin || remote.sexyVaultPin;
   kept.audioNotes = local.audioNotes;

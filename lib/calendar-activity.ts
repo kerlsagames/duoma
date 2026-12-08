@@ -499,7 +499,7 @@ export function buildCalendarActivities(
   }
 
   const yearNow = new Date().getFullYear();
-  for (const row of input.birthdays ?? []) {
+  for (const row of (input.birthdays ?? []).filter((item) => !item.deletedAt)) {
     for (const year of [yearNow - 1, yearNow, yearNow + 1, yearNow + 2]) {
       const dateKey = birthdayDateKey(year, row.month, row.day);
       items.push({

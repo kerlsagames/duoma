@@ -77,8 +77,8 @@ export function urlBase64ToUint8Array(base64String: string) {
   return output;
 }
 
-export const DUOMA_BUILD = "8 Dec lists";
-const SW_FILE = "/sw.js?v=20261208-lists";
+export const DUOMA_BUILD = "8 Dec bdays";
+const SW_FILE = "/sw.js?v=20261208-bdays";
 let swReloadArmed = false;
 let swListenersBound = false;
 
@@ -102,7 +102,7 @@ export async function reloadLatestBuild() {
     // Still reload.
   }
   const url = new URL(window.location.href);
-  url.searchParams.set("v", "20261208-lists");
+  url.searchParams.set("v", "20261208-bdays");
   window.location.replace(url.toString());
 }
 
