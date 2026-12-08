@@ -12,6 +12,8 @@ import {
   findListByRouteId,
   formatDoneDate,
   listFieldCopy,
+  listIdsForOpen,
+  resolveRouteListId,
   routeParam,
   scoreLabel,
   starterDef,
@@ -207,13 +209,10 @@ export default function ListDetailScreen() {
     section?: string | string[];
   }>();
   const pathname = usePathname();
-  const id = useMemo(() => {
-    const pathId = decodeURIComponent(
-      pathname.match(/\/list\/([^/?#]+)/)?.[1] ?? ""
-    );
-    const fromParam = routeParam(params.id);
-    return pathId || fromParam;
-  }, [params.id, pathname]);
+  const id = useMemo(
+    () => resolveRouteListId(pathname, params.id),
+    [params.id, pathname]
+  );
   const focusVault = routeParam(params.section) === "vault";
   const {
     user,
@@ -254,22 +253,27 @@ export default function ListDetailScreen() {
     title: list?.title,
   });
 
+  const memberIds = useMemo(
+    () => (list ? listIdsForOpen(coupleLists, list) : new Set<string>()),
+    [coupleLists, list]
+  );
+
   const openItems = useMemo(
     () =>
       listEntries
-        .filter((row) => row.listId === id && !row.completedAt)
+        .filter((row) => memberIds.has(row.listId) && !row.completedAt)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [id, listEntries]
+    [listEntries, memberIds]
   );
 
   const doneItems = useMemo(
     () =>
       listEntries
-        .filter((row) => row.listId === id && row.completedAt)
+        .filter((row) => memberIds.has(row.listId) && row.completedAt)
         .sort((a, b) =>
           (b.completedAt ?? "").localeCompare(a.completedAt ?? "")
         ),
-    [id, listEntries]
+    [listEntries, memberIds]
   );
 
   const rateTarget =
@@ -314,7 +318,7 @@ export default function ListDetailScreen() {
   };
 
   if (!list) {
-    if (!listsReady) {
+    if (!listsReady || !id) {
       return (
         <Screen background={T.background}>
           <View className="flex-1 justify-center px-1">

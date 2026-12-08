@@ -90,6 +90,49 @@ const removed = mergeErrandItems(
 );
 assert("a removed grocery stays removed after sync", Boolean(removed[0]?.deletedAt));
 
+const bounced = mergeErrandItems(
+  [
+    row({
+      id: "milk",
+      title: "Milk",
+      doneAt: "2026-12-08T10:02:00.000Z",
+      updatedAt: "2026-12-08T10:02:00.000Z",
+    }),
+  ],
+  [
+    row({
+      id: "milk",
+      title: "Milk",
+      createdAt: "2026-12-08T09:00:00.000Z",
+      updatedAt: "2026-12-08T10:01:00.000Z",
+    }),
+  ]
+);
+assert(
+  "a live tick is not undone by an older open cloud copy",
+  Boolean(bounced[0]?.doneAt)
+);
+
+const liveThenDisk = mergeErrandItems(
+  [
+    row({
+      id: "bread-open",
+      title: "Bread",
+      createdAt: "2026-12-08T09:00:00.000Z",
+      updatedAt: "2026-12-08T09:00:00.000Z",
+    }),
+  ],
+  [
+    row({
+      id: "bread-open",
+      title: "Bread",
+      doneAt: "2026-12-08T10:02:00.000Z",
+      updatedAt: "2026-12-08T10:02:00.000Z",
+    }),
+  ]
+);
+assert("pushing a tick over a stale open disk copy keeps it done", Boolean(liveThenDisk[0]?.doneAt));
+
 if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);

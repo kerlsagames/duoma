@@ -4,7 +4,7 @@ import { PrimaryButton } from "@/components/ui/PrimaryButton";
 import { Screen } from "@/components/ui/Screen";
 import { LISTS_DISPLAY, LISTS_ROUNDED, LISTS_TONE } from "@/lib/app-themes";
 import { useAppLook } from "@/lib/app-prefs";
-import { listFieldCopy, starterDef } from "@/lib/lists";
+import { findListByRouteId, listFieldCopy, listRouteId, starterDef } from "@/lib/lists";
 import { useApp } from "@/lib/store";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
@@ -115,26 +115,41 @@ export default function ListsScreen() {
 
   const openByList = useMemo(() => {
     const map = new Map<string, number>();
+    const keeperId = (listId: string) => {
+      const list = coupleLists.find((row) => row.id === listId);
+      if (!list?.starterKey) return listId;
+      return findListByRouteId(coupleLists, list.starterKey)?.id ?? listId;
+    };
     listEntries.forEach((entry) => {
       if (entry.completedAt) return;
-      map.set(entry.listId, (map.get(entry.listId) ?? 0) + 1);
+      const id = keeperId(entry.listId);
+      map.set(id, (map.get(id) ?? 0) + 1);
     });
     return map;
-  }, [listEntries]);
+  }, [coupleLists, listEntries]);
 
   const doneByList = useMemo(() => {
     const map = new Map<string, number>();
+    const keeperId = (listId: string) => {
+      const list = coupleLists.find((row) => row.id === listId);
+      if (!list?.starterKey) return listId;
+      return findListByRouteId(coupleLists, list.starterKey)?.id ?? listId;
+    };
     listEntries.forEach((entry) => {
       if (!entry.completedAt) return;
-      map.set(entry.listId, (map.get(entry.listId) ?? 0) + 1);
+      const id = keeperId(entry.listId);
+      map.set(id, (map.get(id) ?? 0) + 1);
     });
     return map;
-  }, [listEntries]);
+  }, [coupleLists, listEntries]);
 
-  const visibleLists = useMemo(
-    () => coupleLists.filter((row) => !row.hiddenAt),
-    [coupleLists]
-  );
+  const visibleLists = useMemo(() => {
+    const open = coupleLists.filter((row) => !row.hiddenAt);
+    return open.filter((row) => {
+      if (!row.starterKey) return true;
+      return findListByRouteId(coupleLists, row.starterKey)?.id === row.id;
+    });
+  }, [coupleLists]);
 
   const vaultLists = useMemo(
     () =>
@@ -159,7 +174,7 @@ export default function ListsScreen() {
       if (row) {
         router.push({
           pathname: "/hub/list/[id]",
-          params: { id: row.id },
+          params: { id: listRouteId(row) },
         });
       }
     } catch (err) {
@@ -286,7 +301,7 @@ export default function ListsScreen() {
                     onPress={() =>
                       router.push({
                         pathname: "/hub/list/[id]",
-                        params: { id: list.id },
+                        params: { id: listRouteId(list) },
                       })
                     }
                     style={{
@@ -449,7 +464,7 @@ export default function ListsScreen() {
                     onPress={() =>
                       router.push({
                         pathname: "/hub/list/[id]",
-                        params: { id: list.id, section: "vault" },
+                        params: { id: listRouteId(list), section: "vault" },
                       })
                     }
                     style={{

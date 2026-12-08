@@ -10,8 +10,9 @@ import { mergeWorldChoices } from "@/lib/worlds";
 import { hydrateMiniState, type MiniState, type WhoLast } from "@/lib/mini-content";
 import { mergeErrandItems } from "@/lib/errands";
 import { collapseGiftItems, collapseGiftPeople, mergeGiftItems, mergeGiftPeople } from "@/lib/gifts";
+import { collapseDuplicateStarterLists } from "@/lib/lists";
 import { hydrateDb } from "@/lib/storage";
-import type { AppDB, ErrandItem, GameSession, ListEntry } from "@/lib/types";
+import type { AppDB, CoupleList, ErrandItem, GameSession, ListEntry } from "@/lib/types";
 
 type CoupleSlice = Omit<AppDB, "profiles" | "couples" | "pushSubscriptions">;
 
@@ -345,11 +346,13 @@ export function mergeCoupleDb(db: AppDB, coupleId: string, slice: Partial<AppDB>
     couples: db.couples,
     pushSubscriptions: db.pushSubscriptions,
   });
+  const aliases = aliasCoupleIds(db, coupleId);
+  aliases.add(coupleId);
   const localGames = gameIdsForCouple(db, coupleId);
   const remoteGames = gameIdsForCouple(incoming, coupleId);
   const allGameIds = new Set([...localGames, ...remoteGames]);
   const keepOther = <T>(rows: T[], mine: (row: T) => boolean) => rows.filter((row) => !mine(row));
-  const coupleMine = <T>(row: T) => hasCoupleId(row) && row.coupleId === coupleId;
+  const coupleMine = <T>(row: T) => hasCoupleId(row) && aliases.has(row.coupleId);
 
   const next: AppDB = { ...db };
   next.cards = [
@@ -420,16 +423,28 @@ export function mergeCoupleDb(db: AppDB, coupleId: string, slice: Partial<AppDB>
     "feedbackNotes",
   ] as const;
 
+  const stampCanonical = <T extends { coupleId?: string }>(rows: T[]): T[] =>
+    rows.map((row) =>
+      row.coupleId && row.coupleId !== coupleId && aliases.has(row.coupleId)
+        ? { ...row, coupleId }
+        : row
+    );
+
   for (const key of keys) {
-    const localRows = (db[key] as { id?: string; coupleId?: string }[]).filter(
-      (row) => row.coupleId === coupleId
+    const localRows = stampCanonical(
+      (db[key] as { id?: string; coupleId?: string }[]).filter(
+        (row) => Boolean(row.coupleId && aliases.has(row.coupleId))
+      )
     );
-    const remoteRows = (incoming[key] as { id?: string; coupleId?: string }[]).filter(
-      (row) => row.coupleId === coupleId
+    const remoteRows = stampCanonical(
+      (incoming[key] as { id?: string; coupleId?: string }[]).filter(
+        (row) => Boolean(row.coupleId && aliases.has(row.coupleId))
+      )
     );
-    const others = (db[key] as { coupleId?: string }[]).filter((row) => row.coupleId !== coupleId);
-    (next as unknown as Record<string, unknown>)[key] = [
-      ...others,
+    const others = (db[key] as { coupleId?: string }[]).filter(
+      (row) => !row.coupleId || !aliases.has(row.coupleId)
+    );
+    const merged =
       key === "listEntries"
         ? mergeByPrefer(
             localRows as ListEntry[],
@@ -444,9 +459,16 @@ export function mergeCoupleDb(db: AppDB, coupleId: string, slice: Partial<AppDB>
             remoteRows,
             (row) => coupleRowKey(key, row as Record<string, unknown>),
             (row) => stampOf(row as Record<string, unknown>)
-          ),
-    ];
+          );
+    (next as unknown as Record<string, unknown>)[key] = [...others, ...merged];
   }
+
+  const collapsed = collapseDuplicateStarterLists(
+    next.coupleLists as CoupleList[],
+    next.listEntries as ListEntry[]
+  );
+  next.coupleLists = collapsed.lists;
+  next.listEntries = collapsed.entries;
   return next;
 }
 
@@ -635,12 +657,15 @@ export async function pushCoupleState(coupleId: string, db: AppDB): Promise<void
     const localMini = await loadMiniState();
     const remote = await pullLiveCoupleState(coupleId);
     let mini = localMini;
-    let working = db;
+    const disk = await readLatestDb(db);
+    // Merge the snapshot we were asked to push last so a tick isn't dropped
+    // when a concurrent absorb already wrote an older disk copy.
+    let working = mergeCoupleDb(disk, coupleId, sliceCoupleDb(db, coupleId));
     if (remote) {
-      const disk = await readLatestDb(db);
-      working = mergeCoupleDb(disk, coupleId, remote.db);
+      working = mergeCoupleDb(working, coupleId, remote.db);
       const latest = await readLatestDb(working);
       working = mergeCoupleDb(working, coupleId, sliceCoupleDb(latest, coupleId));
+      working = mergeCoupleDb(working, coupleId, sliceCoupleDb(db, coupleId));
       restoring = true;
       try {
         await patchMini((current) => {
@@ -710,10 +735,15 @@ export async function absorbCoupleState(coupleId: string, db: AppDB): Promise<Ap
     const disk = await readLatestDb(db);
     const withRemote = mergeCoupleDb(disk, coupleId, remote.db);
     const latest = await readLatestDb(withRemote);
-    const merged = mergeCoupleDb(
+    const withLatest = mergeCoupleDb(
       withRemote,
       coupleId,
       sliceCoupleDb(latest, coupleId)
+    );
+    const merged = mergeCoupleDb(
+      withLatest,
+      coupleId,
+      sliceCoupleDb(db, coupleId)
     );
     const { patchMini } = await import("@/lib/mini-apps");
     await patchMini((current) => {

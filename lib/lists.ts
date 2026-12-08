@@ -186,17 +186,184 @@ export function routeParam(value: string | string[] | undefined): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export function findListByRouteId<T extends { id: string }>(
-  lists: T[],
-  routeId: string
-): T | null {
-  if (!routeId) return null;
-  const exact = lists.find((row) => row.id === routeId);
-  if (exact) return exact;
-  const prefixed = lists.filter(
-    (row) => row.id.startsWith(routeId) || routeId.startsWith(row.id)
+function isRouteTemplate(value: string) {
+  return !value || value.includes("[") || value.includes("]");
+}
+
+/**
+ * Expo web sometimes leaves `/hub/list/[id]` in the path and puts the real id
+ * in search params. Prefer a real param over that template segment.
+ */
+export function resolveRouteListId(
+  pathname: string,
+  param: string | string[] | undefined
+): string {
+  const fromParam = routeParam(param);
+  const rawPath = decodeURIComponent(
+    pathname.match(/\/list\/([^/?#]+)/)?.[1] ?? ""
   );
-  return prefixed.length === 1 ? prefixed[0]! : null;
+  const pathId = isRouteTemplate(rawPath) ? "" : rawPath;
+  const paramId = isRouteTemplate(fromParam) ? "" : fromParam;
+  if (pathId && paramId) {
+    if (paramId.length > pathId.length && paramId.startsWith(pathId)) return paramId;
+    return pathId;
+  }
+  return pathId || paramId;
+}
+
+export function listRouteId(list: { id: string; starterKey?: string | null }) {
+  return list.starterKey || list.id;
+}
+
+export function listIdsForOpen<
+  T extends { id: string; starterKey?: string | null; coupleId?: string },
+>(lists: T[], list: T): Set<string> {
+  const ids = new Set<string>([list.id]);
+  if (!list.starterKey) return ids;
+  for (const row of lists) {
+    if (row.starterKey !== list.starterKey) continue;
+    if (list.coupleId && row.coupleId && row.coupleId !== list.coupleId) continue;
+    ids.add(row.id);
+  }
+  return ids;
+}
+
+function starterKeyFromNeedle(needle: string): StarterListKey | null {
+  const text = needle.replace(/[-_]/g, " ").trim().toLowerCase();
+  if (!text) return null;
+  const exact = STARTER_LISTS.find((row) => row.key === needle || row.key.replace(/_/g, " ") === text);
+  if (exact) return exact.key;
+  if (text.includes("movie") || text.includes("film")) return "movies";
+  if (text.includes("tv") || text.includes("show")) return "tv";
+  if (text.includes("eat") || text.includes("food") || text.includes("restaurant")) {
+    return "places_eat";
+  }
+  if (text.includes("visit") || text.includes("travel") || text.includes("trip")) {
+    return "places_visit";
+  }
+  if (text.includes("activ") || text.includes("try")) return "activities";
+  return null;
+}
+
+function pickStarterKeeper<
+  T extends { id: string; createdAt?: string },
+>(lists: T[], entryCount: (id: string) => number): T {
+  return [...lists].sort((a, b) => {
+    const byCount = entryCount(b.id) - entryCount(a.id);
+    if (byCount) return byCount;
+    const byAge = (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+    if (byAge) return byAge;
+    return a.id.localeCompare(b.id);
+  })[0]!;
+}
+
+/** Two phones each seed Movies — keep one list and point every row at it. */
+export function collapseDuplicateStarterLists<
+  L extends {
+    id: string;
+    coupleId: string;
+    starterKey: string | null;
+    createdAt: string;
+    hiddenAt: string | null;
+  },
+  E extends { listId: string },
+>(lists: L[], entries: E[]): { lists: L[]; entries: E[] } {
+  const countByList = new Map<string, number>();
+  for (const row of entries) {
+    countByList.set(row.listId, (countByList.get(row.listId) ?? 0) + 1);
+  }
+  const remap = new Map<string, string>();
+  const nextLists = lists.map((row) => row);
+  const groups = new Map<string, L[]>();
+  for (const row of nextLists) {
+    if (!row.starterKey) continue;
+    const key = `${row.coupleId}:${row.starterKey}`;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const keeper = pickStarterKeeper(group, (id) => countByList.get(id) ?? 0);
+    for (const extra of group) {
+      if (extra.id === keeper.id) continue;
+      remap.set(extra.id, keeper.id);
+      const index = nextLists.findIndex((row) => row.id === extra.id);
+      if (index >= 0) {
+        nextLists[index] = {
+          ...nextLists[index],
+          hiddenAt: nextLists[index].hiddenAt ?? extra.createdAt,
+        };
+      }
+    }
+  }
+  if (!remap.size) return { lists: nextLists, entries };
+  return {
+    lists: nextLists,
+    entries: entries.map((row) => {
+      const listId = remap.get(row.listId);
+      return listId && listId !== row.listId ? { ...row, listId } : row;
+    }),
+  };
+}
+
+export function findListByRouteId<
+  T extends {
+    id: string;
+    starterKey?: string | null;
+    title?: string;
+    coupleId?: string;
+    createdAt?: string;
+    hiddenAt?: string | null;
+  },
+>(lists: T[], routeId: string): T | null {
+  if (!routeId || isRouteTemplate(routeId)) return null;
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(routeId);
+    } catch {
+      return routeId;
+    }
+  })();
+  const exact =
+    lists.find((row) => row.id === routeId || row.id === decoded) ??
+    lists.find((row) => row.starterKey === routeId || row.starterKey === decoded);
+  const prefixed =
+    exact ??
+    (() => {
+      const hits = lists.filter(
+        (row) => row.id.startsWith(routeId) || routeId.startsWith(row.id)
+      );
+      return hits.length === 1 ? hits[0]! : null;
+    })();
+  const byTitle = prefixed
+    ? prefixed
+    : (() => {
+        const key = starterKeyFromNeedle(decoded);
+        if (key) {
+          const hit = lists.find((row) => row.starterKey === key);
+          if (hit) return hit;
+        }
+        const needle = decoded.replace(/[-_]/g, " ").trim().toLowerCase();
+        if (needle.length < 3) return null;
+        const titled = lists.filter((row) =>
+          (row.title ?? "").toLowerCase().includes(needle)
+        );
+        return titled.length === 1 ? titled[0]! : null;
+      })();
+  if (!byTitle) return null;
+  if (!byTitle.starterKey) return byTitle;
+  const group = lists.filter((row) => {
+    if (row.starterKey !== byTitle.starterKey) return false;
+    if (byTitle.coupleId && row.coupleId && row.coupleId !== byTitle.coupleId) {
+      return false;
+    }
+    return true;
+  });
+  if (group.length <= 1) return byTitle;
+  const visible = group.filter((row) => !row.hiddenAt);
+  const pool = visible.length ? visible : group;
+  return pickStarterKeeper(pool, () => 0);
 }
 
 export function formatDoneDate(iso: string | null | undefined) {

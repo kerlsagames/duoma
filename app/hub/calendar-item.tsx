@@ -19,6 +19,7 @@ import {
 import { eventRepeat, repeatLabel } from "@/lib/calendar-repeat";
 import { useMiniApps } from "@/lib/mini-apps";
 import { categoryById, questionById } from "@/lib/talk";
+import { listRouteId } from "@/lib/lists";
 import { useApp } from "@/lib/store";
 import type { CalendarCustomEvent, CalendarRepeat } from "@/lib/types";
 import { Screen } from "@/components/ui/Screen";
@@ -283,7 +284,7 @@ export default function CalendarItemScreen() {
               onPress={() =>
                 router.push({
                   pathname: "/hub/list/[id]",
-                  params: { id: list.id },
+                  params: { id: listRouteId(list) },
                 })
               }
               style={{ marginTop: 18 }}

@@ -40,10 +40,14 @@ export function preferErrandItem(local: ErrandItem, remote: ErrandItem): ErrandI
   if (localDone !== remoteDone) {
     const done = localDone ? local : remote;
     const open = localDone ? remote : local;
+    // Same row, and only an explicit later untick (updatedAt after doneAt
+    // AND after the done row's own updatedAt) may reopen it. A stale cloud
+    // copy with a newer payload clock must not bounce the tick back.
     if (local.id === remote.id) {
-      const doneAt = done.doneAt || done.updatedAt || "";
+      const doneAt = done.doneAt || "";
+      const doneTouch = done.updatedAt || doneAt;
       const openAt = open.updatedAt || "";
-      if (openAt > doneAt) return open;
+      if (openAt > doneAt && openAt > doneTouch) return open;
     }
     return done;
   }

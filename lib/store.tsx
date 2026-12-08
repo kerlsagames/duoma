@@ -59,6 +59,8 @@ import {
   CUSTOM_LIST_ACCENTS,
   STARTER_LISTS,
   clampScore,
+  collapseDuplicateStarterLists,
+  listIdsForOpen,
 } from "@/lib/lists";
 import {
   curiositySynergy,
@@ -253,6 +255,8 @@ import {
 
 const CHANNEL_NAME = "duoma-realtime";
 let persistToken = 0;
+let persistChain: Promise<void> = Promise.resolve();
+const errandToggleBusy = new Set<string>();
 
 let db: AppDB = emptyDb();
 let sessionUserId: string | null = null;
@@ -270,7 +274,7 @@ function emit() {
   listeners.forEach((listener) => listener());
 }
 
-async function persist(opts?: { skipDwell?: boolean; skipBackup?: boolean }) {
+async function persistNow(opts?: { skipDwell?: boolean; skipBackup?: boolean }) {
   if (!opts?.skipDwell && !sessionIsDemo() && sessionUserId) {
     const appId = currentDwellApp();
     if (appId) {
@@ -316,6 +320,18 @@ async function persist(opts?: { skipDwell?: boolean; skipBackup?: boolean }) {
       if (!opts?.skipDwell) void flushCoupleBackup();
     }
   }
+}
+
+async function persist(opts?: { skipDwell?: boolean; skipBackup?: boolean }) {
+  const next = persistChain.then(
+    () => persistNow(opts),
+    () => persistNow(opts)
+  );
+  persistChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  await next;
 }
 
 function mergeCloudPair(input: {
@@ -1637,17 +1653,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const errandItems = useMemo(
-    () =>
-      pruneStaleErrands(
+    () => {
+      const ids = coupleIdsForUser(sessionUserId, couple?.id);
+      return pruneStaleErrands(
         collapseErrandDuplicates(
-          db.errandItems.filter((row) => row.coupleId === couple?.id)
+          db.errandItems.filter((row) => ids.has(row.coupleId))
         )
       ).sort((a, b) => {
           const aDone = a.doneAt ? 1 : 0;
           const bDone = b.doneAt ? 1 : 0;
           if (aDone !== bDone) return aDone - bDone;
           return b.createdAt.localeCompare(a.createdAt);
-        }),
+        });
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [version]
   );
@@ -6146,27 +6164,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!user) throw new Error("Sign in first.");
       const target = db.errandItems.find((row) => row.id === id && !row.deletedAt);
       if (!target) return;
-      const stamp = nowIso();
       const key = errandLabelKey(target.title);
-      const markingDone = !target.doneAt;
-      db = {
-        ...db,
-        errandItems: db.errandItems.map((row) => {
-          if (row.deletedAt) return row;
-          const sameLine =
-            row.id === id ||
-            (row.coupleId === target.coupleId &&
-              row.kind === target.kind &&
-              errandLabelKey(row.title) === key);
-          if (!sameLine) return row;
-          if (markingDone) {
-            if (row.doneAt) return row;
-            return { ...row, doneAt: stamp, doneBy: user.id, updatedAt: stamp };
-          }
-          return { ...row, doneAt: null, doneBy: null, updatedAt: stamp };
-        }),
-      };
-      await persist();
+      const lockKey = `${target.coupleId}:${target.kind}:${key}`;
+      if (errandToggleBusy.has(lockKey) || errandToggleBusy.has(id)) return;
+      errandToggleBusy.add(lockKey);
+      errandToggleBusy.add(id);
+      try {
+        const stamp = nowIso();
+        const markingDone = !target.doneAt;
+        db = {
+          ...db,
+          errandItems: db.errandItems.map((row) => {
+            if (row.deletedAt) return row;
+            const sameLine =
+              row.id === id ||
+              (row.coupleId === target.coupleId &&
+                row.kind === target.kind &&
+                errandLabelKey(row.title) === key);
+            if (!sameLine) return row;
+            if (markingDone) {
+              if (row.doneAt) return row;
+              return { ...row, doneAt: stamp, doneBy: user.id, updatedAt: stamp };
+            }
+            return { ...row, doneAt: null, doneBy: null, updatedAt: stamp };
+          }),
+        };
+        await persist();
+      } finally {
+        errandToggleBusy.delete(lockKey);
+        errandToggleBusy.delete(id);
+      }
     },
     [user]
   );
@@ -6871,28 +6898,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const ensureStarterLists = useCallback(async () => {
     if (!user || !couple) return;
     const aliases = coupleIdsForUser(user.id, couple.id);
-    const existing = db.coupleLists.filter((row) => aliases.has(row.coupleId));
-    if (existing.length > 0) {
-      const stray = existing.some((row) => row.coupleId !== couple.id);
-      if (!stray) return;
-      db = {
-        ...db,
-        coupleLists: db.coupleLists.map((row) =>
-          aliases.has(row.coupleId) ? { ...row, coupleId: couple.id } : row
-        ),
-        listEntries: db.listEntries.map((row) =>
-          aliases.has(row.coupleId) ? { ...row, coupleId: couple.id } : row
-        ),
-        listEntryRatings: db.listEntryRatings.map((row) =>
-          aliases.has(row.coupleId) ? { ...row, coupleId: couple.id } : row
-        ),
-      };
-      await persist();
-      return;
-    }
+    const remapCouple = <T extends { coupleId: string }>(row: T): T =>
+      aliases.has(row.coupleId) && row.coupleId !== couple.id
+        ? { ...row, coupleId: couple.id }
+        : row;
+    const remappedLists = db.coupleLists.map(remapCouple);
+    const remappedEntries = db.listEntries.map(remapCouple);
+    const remappedRatings = db.listEntryRatings.map(remapCouple);
+    const collapsed = collapseDuplicateStarterLists(remappedLists, remappedEntries);
+    const haveKeys = new Set(
+      collapsed.lists
+        .filter((row) => row.coupleId === couple.id && row.starterKey)
+        .map((row) => row.starterKey as string)
+    );
+    const missing = STARTER_LISTS.filter((def) => !haveKeys.has(def.key));
+    const seeded =
+      missing.length > 0
+        ? seedStarterLists(couple.id, user.id).filter((row) =>
+            missing.some((def) => def.key === row.starterKey)
+          )
+        : [];
+    const listsChanged =
+      collapsed.lists.length !== db.coupleLists.length ||
+      collapsed.lists.some((row, index) => {
+        const prev = db.coupleLists[index];
+        return (
+          !prev ||
+          prev.id !== row.id ||
+          prev.coupleId !== row.coupleId ||
+          prev.hiddenAt !== row.hiddenAt
+        );
+      }) ||
+      seeded.length > 0;
+    const entriesChanged = collapsed.entries.some((row, index) => {
+      const prev = db.listEntries[index];
+      return !prev || prev.id !== row.id || prev.listId !== row.listId || prev.coupleId !== row.coupleId;
+    });
+    const ratingsChanged = remappedRatings.some((row, index) => {
+      const prev = db.listEntryRatings[index];
+      return !prev || prev.coupleId !== row.coupleId;
+    });
+    if (!listsChanged && !entriesChanged && !ratingsChanged) return;
     db = {
       ...db,
-      coupleLists: [...db.coupleLists, ...seedStarterLists(couple.id, user.id)],
+      coupleLists: [...collapsed.lists, ...seeded],
+      listEntries: collapsed.entries,
+      listEntryRatings: remappedRatings,
     };
     await persist();
   }, [couple, user]);
@@ -6925,14 +6976,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setListHidden = useCallback(
     async (listId: string, hidden: boolean) => {
       if (!user || !couple) return;
+      const aliases = coupleIdsForUser(user.id, couple.id);
       const list = db.coupleLists.find(
-        (row) => row.id === listId && row.coupleId === couple.id
+        (row) =>
+          aliases.has(row.coupleId) &&
+          (row.id === listId || row.starterKey === listId)
       );
       if (!list) throw new Error("List not found.");
       db = {
         ...db,
         coupleLists: db.coupleLists.map((row) =>
-          row.id === listId
+          row.id === list.id
             ? { ...row, hiddenAt: hidden ? nowIso() : null }
             : row
         ),
@@ -6945,9 +6999,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const addListEntry = useCallback(
     async (input: { listId: string; title: string; notes?: string }) => {
       if (!user || !couple) return;
-      const list = db.coupleLists.find(
-        (row) => row.id === input.listId && row.coupleId === couple.id
-      );
+      const aliases = coupleIdsForUser(user.id, couple.id);
+      const owned = db.coupleLists.filter((row) => aliases.has(row.coupleId));
+      const list =
+        owned.find((row) => row.id === input.listId) ??
+        owned.find((row) => row.starterKey === input.listId) ??
+        owned.find(
+          (row) =>
+            row.starterKey &&
+            input.listId.startsWith(row.starterKey) &&
+            owned.filter((item) => item.starterKey === row.starterKey).length === 1
+        );
       if (!list) throw new Error("List not found.");
       const title = input.title.trim();
       if (!title) throw new Error("Add a title first.");
@@ -6969,7 +7031,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       pingPartner(couple, user, partner, {
         title: list.title,
         body: `${user.displayName} added “${title}”.`,
-        url: `/hub/list/${list.id}`,
+        url: `/hub/list/${list.starterKey || list.id}`,
       });
     },
     [couple, partner, user]
@@ -6978,17 +7040,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const completeListEntry = useCallback(
     async (entryId: string) => {
       if (!user || !couple) return;
+      const aliases = coupleIdsForUser(user.id, couple.id);
       const entry = db.listEntries.find(
-        (row) => row.id === entryId && row.coupleId === couple.id
+        (row) => row.id === entryId && aliases.has(row.coupleId)
       );
       if (!entry) throw new Error("Item not found.");
       if (entry.completedAt) return;
       const stamp = nowIso();
       const titleKey = entry.title.trim().toLowerCase();
+      const list = db.coupleLists.find((row) => row.id === entry.listId);
+      const listIds = list
+        ? listIdsForOpen(db.coupleLists, list)
+        : new Set([entry.listId]);
       db = {
         ...db,
         listEntries: db.listEntries.map((row) => {
-          if (row.coupleId !== couple.id || row.listId !== entry.listId) return row;
+          if (!aliases.has(row.coupleId) || !listIds.has(row.listId)) return row;
           if (row.completedAt) return row;
           const same =
             row.id === entryId || row.title.trim().toLowerCase() === titleKey;
@@ -7004,8 +7071,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const rateListEntry = useCallback(
     async (entryId: string, stars: number) => {
       if (!user || !couple) return;
+      const aliases = coupleIdsForUser(user.id, couple.id);
       const entry = db.listEntries.find(
-        (row) => row.id === entryId && row.coupleId === couple.id
+        (row) => row.id === entryId && aliases.has(row.coupleId)
       );
       if (!entry) throw new Error("Item not found.");
       if (!entry.completedAt) {
@@ -7043,8 +7111,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const reopenListEntry = useCallback(
     async (entryId: string) => {
       if (!user || !couple) return;
+      const aliases = coupleIdsForUser(user.id, couple.id);
       const entry = db.listEntries.find(
-        (row) => row.id === entryId && row.coupleId === couple.id
+        (row) => row.id === entryId && aliases.has(row.coupleId)
       );
       if (!entry) throw new Error("Item not found.");
       const stamp = nowIso();
